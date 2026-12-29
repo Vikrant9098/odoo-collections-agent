@@ -1,0 +1,9 @@
+# Only what the images need may enter the build, so a secret file cannot slip in.
+*
+!agent
+!guard
+!demo/data.json
+!policy.yaml
+!requirements-agent.txt
+!requirements-guard.txt
+**/__pycache__

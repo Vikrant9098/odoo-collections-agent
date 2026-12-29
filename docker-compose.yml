@@ -1,0 +1,62 @@
+# The agent and its guard.   docker compose up --build   ->   http://localhost:8080
+# With a real Odoo 20 next to it:  see docs/SETUP.md
+name: collections-agent
+
+# Applied to both containers: no privileges, no writable system, limited resources, small logs.
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 512m
+  pids_limit: 200
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  guard:
+    <<: *hardened
+    build: { context: ., target: guard }
+    image: collections-guard:local
+    environment:
+      GUARD_ENVIRONMENT: ${GUARD_ENVIRONMENT:-local}
+      GUARD_ODOO_MODE: ${GUARD_ODOO_MODE:-demo}
+      GUARD_ODOO_URL: ${GUARD_ODOO_URL:-http://odoo:8069}
+      GUARD_ODOO_DATABASE: ${GUARD_ODOO_DATABASE:-}
+      GUARD_ODOO_READER_KEY: ${GUARD_ODOO_READER_KEY:-}
+      GUARD_ODOO_SENDER_KEY: ${GUARD_ODOO_SENDER_KEY:-}
+      GUARD_COMPANY_NAME: ${GUARD_COMPANY_NAME:-Maison Lumen}
+      GUARD_CURRENCY: ${GUARD_CURRENCY:-EUR}
+      GUARD_AGENT_TOKEN: ${AGENT_TOKEN:-dev-agent-token}
+      GUARD_SESSION_SECRET: ${GUARD_SESSION_SECRET:-dev-session-secret}
+      GUARD_APPROVER_NAME: ${GUARD_APPROVER_NAME:-demo}
+      GUARD_APPROVER_PASSWORD: ${GUARD_APPROVER_PASSWORD:-demo}
+      GUARD_TIMEZONE: ${GUARD_TIMEZONE:-Asia/Kolkata}
+      GUARD_RUN_AT: ${GUARD_RUN_AT:-08:30}
+      GUARD_RUN_DAYS: ${GUARD_RUN_DAYS:-mon,tue,wed,thu,fri}
+      GUARD_MONTHLY_BUDGET_USD: ${GUARD_MONTHLY_BUDGET_USD:-20}
+      GUARD_ALERT_WEBHOOK: ${GUARD_ALERT_WEBHOOK:-}
+    volumes: ["guard-data:/srv/data"]
+    # Only reachable from this machine. Put a reverse proxy with HTTPS in front to share it.
+    ports: ["127.0.0.1:8080:8080"]
+
+  # Has the model key, but neither the Odoo keys nor the database.
+  agent:
+    <<: *hardened
+    build: { context: ., target: agent }
+    image: collections-agent:local
+    environment:
+      AGENT_GUARD_URL: http://guard:8080
+      AGENT_GUARD_TOKEN: ${AGENT_TOKEN:-dev-agent-token}
+      AGENT_LLM: ${AGENT_LLM:-scripted}
+      AGENT_ANTHROPIC_API_KEY: ${AGENT_ANTHROPIC_API_KEY:-}
+      AGENT_MODEL: ${AGENT_MODEL:-claude-opus-5-6}
+      AGENT_EFFORT: ${AGENT_EFFORT:-medium}
+      AGENT_GATEWAY_URL: ${AGENT_GATEWAY_URL:-}
+      AGENT_GATEWAY_API_KEY: ${AGENT_GATEWAY_API_KEY:-}
+    extra_hosts: ["host.docker.internal:host-gateway"] # to reach a gateway on this machine
+    depends_on:
+      guard: { condition: service_healthy }
+
+volumes:
+  guard-data:
