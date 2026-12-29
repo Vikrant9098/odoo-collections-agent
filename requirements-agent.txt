@@ -1,0 +1,5 @@
+# The agent: the model, and the connection to the guard
+anthropic==2.25.0
+httpx==0.29.0
+mcp==2.4.1
+pydantic-settings==2.16.4
