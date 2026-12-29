@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Rules{% endblock %}
+{% block main %}
+<h1>What the agent may do</h1>
+<p class="muted">These rules come from <code>policy.yaml</code>. They are enforced in code, not in the prompt.</p>
+<section class="card">
+  <h2>May read</h2>
+  <table>{% for model, fields in policy.read.items() %}
+    <tr><th>{{ model }}</th><td>{{ fields|sort|join(", ") }}</td></tr>{% endfor %}</table>
+</section>
+<section class="card">
+  <h2>May do only after your approval</h2>
+  <table>{% for model, methods in policy.write.items() %}
+    <tr><th>{{ model }}</th><td>{{ methods|join(", ") }}</td></tr>{% endfor %}</table>
+</section>
+<section class="card">
+  <h2>Never</h2>
+  <ul>
+    <li>Change, cancel or delete an invoice, a payment or a contact</li>
+    <li>Send anything without approval</li>
+    <li>See the name, email or phone number of a customer</li>
+    <li>Write amounts, dates, links or bank details itself</li>
+    <li>Mention: {{ policy.forbidden_in_text|join(", ") }}</li>
+  </ul>
+</section>
+<section class="card">
+  <h2>Limits</h2>
+  <ul>
+    <li>Invoices are left alone until {{ policy.limits.grace_days }} days after the due date</li>
+    <li>Above a total of {{ "{:,.0f}".format(policy.limits.max_amount) }} a person takes over</li>
+    <li>At least {{ policy.limits.cooldown_days }} days between two contacts with the same customer</li>
+    <li>At most {{ policy.limits.max_proposals_per_day }} proposals per day</li>
+    <li>Proposals expire after {{ policy.limits.approval_expires_days }} days</li>
+  </ul>
+</section>
+{% endblock %}

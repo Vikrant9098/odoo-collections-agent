@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Approvals{% endblock %}
+{% block main %}
+<div class="title">
+  <h1>Waiting for you</h1>
+  <form method="post" action="/agent-control/run">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button {{ "disabled" if paused }}>Run agent now</button>
+  </form>
+</div>
+{% if error %}<p class="error" role="alert">Customer data is not available: {{ error }}</p>{% endif %}
+{% if not items and not error %}<p class="card muted">Nothing to decide. The agent adds proposals here after each run.</p>{% endif %}
+
+{% for item in items %}
+<article class="card">
+  <div class="title">
+    <h2>{{ item.name }}</h2>
+    <span class="tag {{ 'warn' if item.kind == 'escalation' or item.status == 'unknown' }}">
+      {%- if item.status == "unknown" %}Check delivery{% elif item.kind == "escalation" %}Needs a person{% else %}{{ item.tone|capitalize }} reminder{% endif -%}
+    </span>
+  </div>
+  <p class="muted">{{ item.total }} overdue on {{ item.invoices|length }} invoice{{ "s" if item.invoices|length > 1 }}
+    · {{ item.email or "no email address" }}</p>
+  <p><strong>Why:</strong> {{ item.reason }}</p>
+  {% if item.note %}<p class="error">{{ item.note }}</p>{% endif %}
+
+  {% if item.status == "unknown" %}
+  <form method="post" action="/items/{{ item.id }}/was_sent">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="primary">It was sent</button>
+    <button formaction="/items/{{ item.id }}/not_sent">It was not sent</button>
+  </form>
+  {% elif item.kind == "reminder" %}
+  <section class="letter" aria-label="Letter preview">
+    <p class="muted">{{ item.subject }}</p>
+    {{ item.html|safe }}
+  </section>
+  <form method="post" action="/items/{{ item.id }}/approve">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <details>
+      <summary>Edit the text</summary>
+      <textarea name="body" rows="9" aria-label="Letter text">{{ item.body }}</textarea>
+      <p class="muted">Amounts, names and dates are filled in from Odoo where you see {% raw %}{{…}}{% endraw %}.</p>
+    </details>
+    <button class="primary" {{ "disabled" if paused or item.status == "sending" }}>Approve and send</button>
+    <button formaction="/items/{{ item.id }}/reject">Reject</button>
+  </form>
+  {% else %}
+  <form method="post" action="/items/{{ item.id }}/resolve">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>What was done (optional) <input name="note" maxlength="500"></label>
+    <button class="primary">Mark as handled</button>
+  </form>
+  {% endif %}
+</article>
+{% endfor %}
+
+{% if done %}
+<h2>Recently decided</h2>
+<div class="card scroll"><table>
+  <tr><th>Item</th><th>Customer</th><th>Type</th><th>Result</th><th>By</th><th>When (UTC)</th></tr>
+  {% for item in done %}
+  <tr><td>{{ item.id }}</td><td>{{ item.customer }}</td><td>{{ item.kind }}</td>
+    <td>{{ item.status }}</td><td>{{ item.decided_by or "" }}</td><td>{{ (item.decided_at or item.created_at)[:16]|replace("T", " ") }}</td></tr>
+  {% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

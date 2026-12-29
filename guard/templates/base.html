@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} - Collections agent</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% if user %}
+<header>
+  <strong>Collections agent</strong>
+  <nav>
+    <a href="/" {% if page == "inbox" %}aria-current="page"{% endif %}>Approvals</a>
+    <a href="/activity" {% if page == "activity" %}aria-current="page"{% endif %}>Activity</a>
+    <a href="/rules" {% if page == "rules" %}aria-current="page"{% endif %}>Rules</a>
+  </nav>
+  <form method="post" action="/agent-control/{{ 'resume' if paused else 'pause' }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="{{ 'primary' if paused else 'danger' }}">{{ "Resume agent" if paused else "Pause agent" }}</button>
+  </form>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">Sign out {{ user }}</button>
+  </form>
+</header>
+{% if demo %}<p class="banner">Demo data: these companies are invented and nothing is emailed.</p>{% endif %}
+{% if paused %}<p class="banner bad">The agent is paused. It cannot read, propose or send anything.</p>{% endif %}
+{% if silent %}<p class="banner bad">The agent has stopped reporting. Check whether its container is running.</p>{% endif %}
+{% endif %}
+<main>
+  {% if flash %}<p class="flash" role="status">{{ flash }}</p>{% endif %}
+  {% block main %}{% endblock %}
+</main>
+</body>
+</html>

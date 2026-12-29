@@ -1,0 +1,39 @@
+# What the agent may read, write and never touch. The guard enforces this file in code, so
+# nothing written in a prompt, an invoice or a customer note can change it.
+#
+# This is the first of two locks. The second is in Odoo: the read key is read-only, and the
+# sending user has no right to change invoices or contacts (see demo/seed_odoo.py).
+
+# Everything that may be read. Any other model or field is refused.
+read:
+  account.move:
+    - name
+    - partner_id
+    - invoice_date_due
+    - amount_residual_signed
+  res.partner:
+    - name
+    - email
+    - phone
+    - lang
+    - comment
+  mail.message:
+    - date
+    - body
+    - res_id
+
+# The only method that can change anything, and only after a person approved the exact text.
+write_after_approval:
+  account.move:
+    - message_post
+
+limits:
+  grace_days: 5 # younger debts are left alone
+  max_amount: 10000 # above this total a person handles the customer (company currency)
+  cooldown_days: 7 # minimum time between two reminders to the same customer
+  max_proposals_per_day: 30
+  approval_expires_days: 3 # an old proposal must not be sent by accident
+
+# A reminder that contains one of these is refused: legal steps are never announced by a machine.
+forbidden_in_text:
+  [lawyer, attorney, court, lawsuit, legal action, avocat, tribunal, huissier, mise en demeure, poursuites]
