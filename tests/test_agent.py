@@ -10,7 +10,7 @@ from mcp import Client
 
 from agent.config import Settings as AgentSettings
 from agent.guard_client import GuardClient, McpTools
-from agent.llm import ClaudeLLM, ModelError, ScriptedLLM, ToolCall, Turn
+from agent.llm import ClaudeLLM, ModelError, OpenRouterLLM, ScriptedLLM, ToolCall, Turn, create_llm
 from agent.loop import AgentRun, LimitReached
 from agent.worker import Worker
 from agent.writer import Writer
@@ -215,6 +215,114 @@ async def test_claude_request_cost_and_history(serve):
 async def test_unusable_answers_end_the_run(serve, app, message):
     with pytest.raises(ModelError, match=message):
         await claude(serve(app)).respond("", [], [{"role": "user", "content": "go"}])
+
+
+# --- Choice of the model, and OpenRouter ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ({}, ScriptedLLM),
+        ({"anthropic_api_key": "a"}, ClaudeLLM),
+        ({"openrouter_api_key": "o"}, OpenRouterLLM),
+        ({"anthropic_api_key": "a", "openrouter_api_key": "o"}, ClaudeLLM),
+        ({"anthropic_api_key": "a", "openrouter_api_key": "o", "llm": "openrouter"}, OpenRouterLLM),
+        ({"anthropic_api_key": "a", "llm": "scripted"}, ScriptedLLM),
+        ({"anthropic_api_key": " ", "openrouter_api_key": "o"}, OpenRouterLLM),
+    ],
+)
+def test_the_key_that_is_present_decides(keys, expected):
+    assert type(create_llm(AgentSettings(**keys))) is expected
+
+
+@pytest.mark.parametrize("llm", ["claude", "openrouter"])
+def test_a_forced_model_needs_its_key(llm):
+    with pytest.raises(ValueError, match="API_KEY"):
+        AgentSettings(llm=llm)
+
+
+def fake_openrouter(*failures):
+    """Decides like the scripted model, but speaks OpenRouter's format."""
+    app = FastAPI()
+    app.state.failures, app.state.requests = list(failures), []
+
+    @app.post("/api/v1/chat/completions")
+    async def chat(request: Request):
+        assert request.headers["authorization"] == "Bearer or_test"
+        body = await request.json()
+        app.state.requests.append(body)
+        if app.state.failures:
+            status, content = app.state.failures.pop(0)
+            return JSONResponse(content, status)
+        # Tool results back into the form the scripted model reads.
+        results = [m for m in body["messages"] if m["role"] == "tool"]
+        blocks = [{"content": m["content"], "is_error": False} for m in results]
+        turn = await ScriptedLLM().respond("", [], [{"role": "user", "content": blocks}])
+        calls = [
+            {
+                "id": f"call_{len(results)}",
+                "type": "function",
+                "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+            }
+            for c in turn.tool_calls
+        ]
+        message = {"role": "assistant", "content": turn.text or None}
+        if calls:
+            message["tool_calls"] = calls
+        reason = "tool_calls" if calls else "stop"
+        usage = {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0}
+        return {"choices": [{"message": message, "finish_reason": reason}], "usage": usage}
+
+    return app
+
+
+def openrouter(url):
+    settings = AgentSettings(openrouter_api_key="or_test", openrouter_url=f"{url}/api/v1")
+    return OpenRouterLLM(settings, retry_seconds=0)
+
+
+async def test_complete_run_with_openrouter(h, serve):
+    # Busy at first: once as an HTTP status, once inside a "successful" answer.
+    app = fake_openrouter((429, {"error": {"code": 429}}), (200, {"error": {"code": 502}}))
+    agent = await run(h, openrouter(serve(app)))
+    kinds = [row["kind"] for row in h.store.rows("SELECT kind FROM items")]
+    assert kinds.count("reminder") == 3 and kinds.count("escalation") == 4
+    assert agent.stats.input_tokens == 1600 and agent.stats.cost_usd == 0
+    last = app.state.requests[-1]["messages"]
+    assert [m["role"] for m in last[:4]] == ["system", "user", "assistant", "tool"]
+    assert last[3]["tool_call_id"] == last[2]["tool_calls"][0]["id"]
+    sent = json.dumps(app.state.requests, ensure_ascii=False)
+    assert not any(p["name"] in sent for p in h.odoo.partners)
+
+
+def answer(message, reason="stop"):
+    return 200, {"choices": [{"message": message, "finish_reason": reason}]}
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ((401, {"error": {"code": 401, "message": "secret detail"}}), "^model service: HTTP 401$"),
+        ((200, {"unexpected": 1}), "unusable"),
+        (answer({"content": ""}), "empty"),
+        (answer({"content": "half"}, "length"), "stopped early: length"),
+    ],
+)
+async def test_unusable_openrouter_answers_end_the_run(serve, failure, message):
+    with pytest.raises(ModelError, match=message):
+        await openrouter(serve(fake_openrouter(failure))).respond(
+            "", [], [{"role": "user", "content": "go"}]
+        )
+
+
+async def test_broken_arguments_become_a_tool_error(h, serve):
+    call = {"id": "1", "type": "function"}
+    call["function"] = {"name": "remind_customer", "arguments": '{"customer": '}
+    broken = answer({"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls")
+    app = fake_openrouter(broken, answer({"role": "assistant", "content": "Done."}))
+    await run(h, openrouter(serve(app)))
+    assert app.state.requests[1]["messages"][-1]["content"].startswith("ERROR: Missing argument")
 
 
 # --- The always-on process ----------------------------------------------------------------

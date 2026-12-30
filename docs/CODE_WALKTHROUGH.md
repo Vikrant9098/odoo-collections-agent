@@ -36,7 +36,10 @@ the work when a person pauses. Whatever happens, `_report` tells the guard how i
 A refused tool call goes back to the model as an error text such as *"not allowed for this
 customer: the total is above the limit"*, so it can choose something else.
 
-`agent/llm.py` holds the only code that knows Claude. Every step repeats the conversation, so
+`agent/llm.py` holds the only code that knows a model provider. `create_llm` picks Claude, OpenRouter or the stand-in, depending on the
+key that is present (`agent/config.py`). `OpenRouterLLM` translates the conversation to the OpenAI format and back.
+
+With Claude, every step repeats the conversation, so
 `cache_control` is set and most of it is billed at the cache price. Only `tool_use` and `end_turn` are
 accepted as endings. An answer cut off at the token limit could contain half a tool call.
 

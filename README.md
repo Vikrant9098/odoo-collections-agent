@@ -13,7 +13,7 @@ never do, what the model never gets to see, and what happens when something brea
 
 ```mermaid
 flowchart LR
-    M[Claude] <-->|"masked data only"| A
+    M["Claude or<br/>OpenRouter"] <-->|"masked data only"| A
     A["Agent<br/><i>model key</i><br/>no Odoo key, no database"] <-->|"MCP: 4 tools, none sends"| G
     G["Guard<br/><i>Odoo keys</i><br/>rules, schedule, audit log"] -->|read-only key| O[(Odoo)]
     P([Person]) -->|"approve / reject / pause"| G
@@ -41,7 +41,7 @@ invented customers are built in, among them a dispute, a missing email address a
 tries to take over the agent (`Brightline Studio`).
 
 By default a **scripted stand-in** replaces the model. It shows the complete process for free, but it
-is not AI. To use Claude, set two lines in `.env`: see [docs/SETUP.md](docs/SETUP.md). The same
+is not AI. Put a **Claude** or a free **OpenRouter** key into `.env` and the agent uses it: see [docs/SETUP.md](docs/SETUP.md). The same
 guide starts a **real Odoo 20** with a local mailbox.
 
 ## What it demonstrates
@@ -64,7 +64,7 @@ guide starts a **real Odoo 20** with a local mailbox.
 | ✅ Automated tests | Rules, exactly-once sending, crashes, budget, a hostile model, no personal data in the conversation |
 | ✅ Real Odoo 20 | Complete path in containers: read, propose, approve, email received in a local mailbox |
 | ✅ Crash | Both processes killed with `kill -9`, the agent in the middle of a run: restarted, alerted and repeated without help |
-| ⚠️ Real Claude | The request format is tested against a stand-in server. **Not yet run against the live API** |
+| ⚠️ Real models | Claude and OpenRouter are tested against stand-in servers. **Not yet run against the live APIs** |
 | ⚠️ Long-term operation | Not yet run for days or with a real client |
 
 Known limits: names of people inside free-text notes are not recognised by the masking, there is
@@ -77,7 +77,7 @@ one approver account, and letters exist in French and English only. More in
 agent/            Talks to the model. Has no Odoo key.
   worker.py         always-on process: asks for work, reports the result
   loop.py           the tool loop, its limits and the system prompt
-  llm.py            Claude, and the scripted stand-in
+  llm.py            Claude, OpenRouter, and the scripted stand-in
   writer.py         letter wording: templates or a cheap model behind a gateway
   guard_client.py   MCP and HTTP connection to the guard
 guard/            Holds the Odoo keys and enforces the rules.
@@ -102,7 +102,7 @@ policy.yaml       What the agent may read, write and never touch
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Components, life of a proposal, failure handling |
 | [CODE_WALKTHROUGH](docs/CODE_WALKTHROUGH.md) | One run followed through the code, file by file |
 | [SECURITY](docs/SECURITY.md) | What the agent must never do, threats, known limits |
-| [SETUP](docs/SETUP.md) | Demo, real Claude, real Odoo, gateway, development |
+| [SETUP](docs/SETUP.md) | Demo, real models, real Odoo, gateway, development |
 | [OPERATIONS](docs/OPERATIONS.md) | Running it 24/7, incidents, backup and restore |
 | [DESIGN_DECISIONS](docs/DESIGN_DECISIONS.md) | Why it is built this way, and when Odoo's own agent is enough |
 

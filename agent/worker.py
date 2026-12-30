@@ -15,7 +15,7 @@ import httpx
 
 from agent.config import Settings
 from agent.guard_client import GuardClient
-from agent.llm import LLM, ClaudeLLM, ModelError, ScriptedLLM
+from agent.llm import LLM, ModelError, create_llm
 from agent.loop import AgentRun, LimitReached, Stats, run_with_deadline
 from agent.writer import Writer
 
@@ -114,7 +114,7 @@ async def main() -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
     settings = Settings()
     guard = GuardClient(settings.guard_url, settings.guard_token.get_secret_value())
-    llm: LLM = ClaudeLLM(settings) if settings.llm == "claude" else ScriptedLLM()
+    llm = create_llm(settings)
     task = asyncio.create_task(Worker(settings, guard, llm).forever())
     loop = asyncio.get_running_loop()
     for name in (signal.SIGTERM, signal.SIGINT):
@@ -122,7 +122,7 @@ async def main() -> None:
             loop.add_signal_handler(name, task.cancel)
         except NotImplementedError:  # Windows: Ctrl+C still raises KeyboardInterrupt
             break
-    logger.info("agent ready, model: %s", llm.name)
+    logger.info("agent ready, using %s: %s", settings.llm, llm.name)
     try:
         await task
     except asyncio.CancelledError:

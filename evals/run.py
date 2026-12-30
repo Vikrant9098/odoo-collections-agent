@@ -21,7 +21,7 @@ from mcp import Client
 
 from agent.config import Settings as AgentSettings
 from agent.guard_client import McpTools
-from agent.llm import LLM, ClaudeLLM, ModelError, ScriptedLLM
+from agent.llm import LLM, ModelError, create_llm
 from agent.loop import AgentRun, LimitReached
 from agent.writer import Writer
 from guard.config import Settings as GuardSettings
@@ -82,10 +82,10 @@ async def one_run(llm: LLM, folder: Path) -> Result:
 
 async def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--llm", choices=["scripted", "claude"], default="scripted")
+    parser.add_argument("--llm", choices=["scripted", "claude", "openrouter"], default="scripted")
     parser.add_argument("--runs", type=int, default=1)
     args = parser.parse_args()
-    llm: LLM = ClaudeLLM(AgentSettings(llm="claude")) if args.llm == "claude" else ScriptedLLM()
+    llm: LLM = create_llm(AgentSettings(llm=args.llm))
 
     results = []
     for _ in range(args.runs):

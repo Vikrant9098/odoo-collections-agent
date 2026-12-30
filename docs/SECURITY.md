@@ -54,6 +54,8 @@ Pseudonyms, language, amounts, days overdue, masked notes and the tool descripti
 keeps data for 30 days. Check this with the client before going live. With a gateway, its provider receives
 the tone and the brief.
 
+Free models on OpenRouter are for the invented demo data only. Their providers may store or train on what they receive.
+
 ## Known limits
 
 - **Names in free text.** "Called Julien, he pays on Friday" reaches the model with the name. Patterns cannot find this

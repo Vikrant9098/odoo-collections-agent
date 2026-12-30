@@ -16,7 +16,7 @@ Stop with `Ctrl+C`. Remove the demo data as well:
 docker compose down -v
 ```
 
-## 2. Use Claude
+## 2. Use a real model
 
 Copy the example file:
 
@@ -24,18 +24,38 @@ Copy the example file:
 cp .env.example .env
 ```
 
-Get a key at <https://platform.claude.com> and set in `.env`:
+Fill in one key, or both. With `AGENT_LLM=auto` the agent uses whichever is present:
 
+| Keys in `.env` | The agent uses |
+|---|---|
+| `AGENT_ANTHROPIC_API_KEY` | Claude |
+| `AGENT_OPENROUTER_API_KEY` | OpenRouter |
+| both | Claude |
+| none | the scripted stand-in |
+
+Restart, and check the choice in the log:
+
+```bash
+docker compose up -d
 ```
-AGENT_LLM=claude
-AGENT_ANTHROPIC_API_KEY=sk-ant-...
+
+```bash
+docker compose logs agent --tail 5
 ```
 
-Restart with `docker compose up -d`. Before you rely on it, check its decisions on the demo customers with the
-evaluation in [Development](#5-development). It costs money and prints how much.
+It says for example `agent ready, using openrouter: openrouter/free`.
 
-If you use another model, set `AGENT_MODEL` and the prices `AGENT_INPUT_PRICE`, `AGENT_OUTPUT_PRICE`, `AGENT_CACHE_WRITE_PRICE`
-and `AGENT_CACHE_READ_PRICE` (USD per million tokens). The budget depends on them.
+**Claude** (paid, <https://platform.claude.com>). If you change `AGENT_MODEL`, also set `AGENT_INPUT_PRICE`, `AGENT_OUTPUT_PRICE`,
+`AGENT_CACHE_WRITE_PRICE` and `AGENT_CACHE_READ_PRICE` (USD per million tokens). The budget depends on them.
+
+**OpenRouter** (free models, <https://openrouter.ai/keys>). `openrouter/free` picks a free model for every step. For steadier results set
+`AGENT_OPENROUTER_MODEL` to one model whose page lists *tools* as supported, for example `z-ai/glm-5.3:free` (December 2026). Without credit, 50 requests a day are free. One run
+needs about 16, and failed requests count too. Free providers may store or train on what they receive: use them **only with the demo data**.
+
+`AGENT_OPENROUTER_URL` can point to any other service with an OpenAI-compatible API and tool calls. Services that do not report a cost
+count as free, so the budget cannot protect you there.
+
+Before you rely on a model, check its decisions with the evaluation in [Development](#5-development).
 
 ## 3. Use a real Odoo 20 on your computer
 
@@ -94,7 +114,7 @@ AGENT_GATEWAY_URL=http://host.docker.internal:8000
 AGENT_GATEWAY_API_KEY=gw_...
 ```
 
-The decisions still go to Claude directly, because that gateway does not support tool calls. In its simulated mode the gateway does not write
+The decisions still go to the model from section 2, because that gateway does not support tool calls. In its simulated mode the gateway does not write
 real letters, so you will see the templates.
 
 ## 5. Development
@@ -135,10 +155,14 @@ Evaluation, free with the stand-in:
 python -m evals.run
 ```
 
-With Claude, three runs, after setting `AGENT_ANTHROPIC_API_KEY` in the environment:
+With a real model, after setting its key in the environment. `--runs 3` repeats it, since a model does not always decide the same:
 
 ```bash
 python -m evals.run --llm claude --runs 3
+```
+
+```bash
+python -m evals.run --llm openrouter
 ```
 
 ## 6. Use the tools from Claude Code

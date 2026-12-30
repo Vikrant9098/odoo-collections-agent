@@ -1,12 +1,14 @@
-"""Language models behind one small interface: Claude, and a scripted stand-in."""
+"""Language models behind one small interface: Claude, OpenRouter, and a scripted stand-in."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import anthropic
+import httpx
 
 from agent.config import Settings
 
@@ -104,6 +106,93 @@ class ClaudeLLM:
         )
 
 
+class OpenRouterLLM:
+    """Any model behind an OpenAI-compatible API, by default the free ones of OpenRouter.
+
+    The run keeps its conversation in Claude's format. This class translates in both directions.
+    """
+
+    _RETRY = frozenset({408, 429, 500, 502, 503, 504})
+
+    def __init__(self, settings: Settings, retry_seconds: float = 5) -> None:
+        self.name = settings.openrouter_model
+        self._retry_seconds = retry_seconds
+        self._url = settings.openrouter_url.rstrip("/") + "/chat/completions"
+        key = settings.openrouter_api_key.get_secret_value().strip()
+        self._headers = {"Authorization": f"Bearer {key}"}
+
+    async def respond(
+        self, system: str, tools: list[dict[str, Any]], messages: list[dict[str, Any]]
+    ) -> Turn:
+        answer = await self._post(
+            {
+                "model": self.name,
+                "max_tokens": 8000,
+                "messages": [{"role": "system", "content": system}, *_to_openai(messages)],
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": tool["name"],
+                            "description": tool.get("description", ""),
+                            "parameters": tool["input_schema"],
+                        },
+                    }
+                    for tool in tools
+                ],
+            }
+        )
+        try:
+            choice = answer["choices"][0]
+            message = choice["message"]
+            calls = [
+                ToolCall(c["id"], c["function"]["name"], _arguments(c["function"]["arguments"]))
+                for c in message.get("tool_calls") or []
+            ]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ModelError("the model service sent an unusable answer") from exc
+        if choice.get("finish_reason") not in {"stop", "tool_calls"}:
+            raise ModelError(f"the model stopped early: {choice.get('finish_reason')}")
+        text = message.get("content") or ""
+        if not calls and not text.strip():
+            raise ModelError("the model gave an empty answer")
+        usage = answer.get("usage") or {}
+        return Turn(
+            content=message,  # unchanged, sent back on the next step
+            text=text,
+            tool_calls=calls,
+            input_tokens=usage.get("prompt_tokens") or 0,
+            output_tokens=usage.get("completion_tokens") or 0,
+            cost_usd=float(usage.get("cost") or 0),  # reported by OpenRouter, 0 for free models
+        )
+
+    async def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Free models are often busy for a moment, so wait and try again a few times."""
+        problem = ""
+        async with httpx.AsyncClient(timeout=180, headers=self._headers) as client:
+            for attempt in range(4):
+                if attempt:
+                    await asyncio.sleep(self._retry_seconds * 2 ** (attempt - 1))
+                try:
+                    response = await client.post(self._url, json=body)
+                    answer = response.json()
+                except httpx.TransportError as exc:
+                    problem = type(exc).__name__
+                    continue
+                except ValueError as exc:
+                    raise ModelError(f"model service: HTTP {response.status_code}") from exc
+                # Some errors arrive with HTTP 200 and an "error" object in the answer.
+                error = answer.get("error") if isinstance(answer, dict) else None
+                if response.is_success and not error:
+                    return dict(answer)
+                code = error.get("code") if isinstance(error, dict) else None
+                status = code if response.is_success else response.status_code
+                problem = f"HTTP {status}"
+                if status not in self._RETRY:
+                    break
+        raise ModelError(f"model service: {problem}")
+
+
 class ScriptedLLM:
     """Fixed rules that use the tools the way a model would.
 
@@ -171,3 +260,43 @@ def _tool_results(messages: list[dict[str, Any]]) -> list[tuple[str, bool]]:
         if message["role"] == "user" and isinstance(message["content"], list)
         for block in message["content"]
     ]
+
+
+def _to_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    converted: list[dict[str, Any]] = []
+    for message in messages:
+        content = message["content"]
+        if message["role"] == "assistant":
+            converted.append(content)  # already in this format, see OpenRouterLLM.respond
+        elif isinstance(content, str):
+            converted.append({"role": "user", "content": content})
+        else:
+            converted += [
+                {
+                    "role": "tool",
+                    "tool_call_id": block["tool_use_id"],
+                    # This format has no error flag, so the text has to say it.
+                    "content": f"ERROR: {block['content']}"
+                    if block["is_error"]
+                    else block["content"],
+                }
+                for block in content
+            ]
+    return converted
+
+
+def _arguments(text: str) -> dict[str, Any]:
+    """Weaker models sometimes write broken JSON. The tool then answers what is missing."""
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def create_llm(settings: Settings) -> LLM:
+    if settings.llm == "claude":
+        return ClaudeLLM(settings)
+    if settings.llm == "openrouter":
+        return OpenRouterLLM(settings)
+    return ScriptedLLM()

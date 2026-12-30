@@ -48,10 +48,17 @@ services:
     environment:
       AGENT_GUARD_URL: http://guard:8080
       AGENT_GUARD_TOKEN: ${AGENT_TOKEN:-dev-agent-token}
-      AGENT_LLM: ${AGENT_LLM:-scripted}
+      AGENT_LLM: ${AGENT_LLM:-auto}
       AGENT_ANTHROPIC_API_KEY: ${AGENT_ANTHROPIC_API_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-claude-opus-5-6}
       AGENT_EFFORT: ${AGENT_EFFORT:-medium}
+      AGENT_INPUT_PRICE: ${AGENT_INPUT_PRICE:-4.00}
+      AGENT_OUTPUT_PRICE: ${AGENT_OUTPUT_PRICE:-20.00}
+      AGENT_CACHE_WRITE_PRICE: ${AGENT_CACHE_WRITE_PRICE:-5.00}
+      AGENT_CACHE_READ_PRICE: ${AGENT_CACHE_READ_PRICE:-0.20}
+      AGENT_OPENROUTER_API_KEY: ${AGENT_OPENROUTER_API_KEY:-}
+      AGENT_OPENROUTER_URL: ${AGENT_OPENROUTER_URL:-https://openrouter.ai/api/v1}
+      AGENT_OPENROUTER_MODEL: ${AGENT_OPENROUTER_MODEL:-openrouter/free}
       AGENT_GATEWAY_URL: ${AGENT_GATEWAY_URL:-}
       AGENT_GATEWAY_API_KEY: ${AGENT_GATEWAY_API_KEY:-}
     extra_hosts: ["host.docker.internal:host-gateway"] # to reach a gateway on this machine
