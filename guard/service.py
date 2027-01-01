@@ -26,6 +26,7 @@ from guard import letter, privacy
 from guard.config import Settings
 from guard.odoo import DeliveryUnknown, Odoo, OdooError
 from guard.policy import Policy, PolicyViolation
+from guard.schedule import Schedule
 from guard.store import Row, Store, now
 
 logger = logging.getLogger(__name__)
@@ -135,7 +136,8 @@ class Guard:
             self.store.audit(AGENT, "refused", what=action, customer=ref, why=why)
             raise PolicyViolation(f"not allowed for this customer: {why}")
         today = self.store.one(
-            "SELECT count(*) AS n FROM items WHERE created_at >= ?", self._start_of_today()
+            "SELECT count(*) AS n FROM items WHERE created_at >= ? AND status != 'reset'",
+            self._start_of_today(),
         )
         if today and today["n"] >= self.policy.limits.max_proposals_per_day:
             self.store.audit(AGENT, "refused", what=action, why="daily limit")
@@ -315,6 +317,9 @@ class Guard:
         self.store.set("run_requested", None)
         run_id = self.store.insert("runs", trigger=trigger, status="running", started_at=now())
         self.store.audit("guard", "run_started", run=run_id, trigger=trigger)
+        if summary := await self._nothing_to_do():
+            await self.finish_run(run_id, "completed", summary=summary)
+            return {"run_id": None}
         return {"run_id": run_id}
 
     async def finish_run(self, run_id: int, status: str, **stats: Any) -> None:
@@ -327,6 +332,10 @@ class Guard:
         if status != "completed":
             await self._alert(f"Run {run_id} {status}: {stats.get('error') or 'no details'}")
 
+    def record_call(self, run_id: int, **call: Any) -> None:
+        if self.store.one("SELECT id FROM runs WHERE id = ? AND status = 'running'", run_id):
+            self.store.insert("model_calls", run_id=run_id, at=now(), **call)
+
     def month_cost(self) -> float:
         first = datetime.now(self.settings.tz).replace(day=1, hour=0, minute=0, second=0)
         row = self.store.one(
@@ -338,11 +347,11 @@ class Guard:
     def _next_trigger(self) -> str | None:
         if self.store.get("run_requested"):
             return "manual"
-        local = datetime.now(self.settings.tz)
-        if (
-            f"{local:%a}".lower() not in self.settings.run_days
-            or local.time() < self.settings.run_at
-        ):
+        schedule = self.schedule
+        if schedule.mode == "interval":
+            due = self._next_interval(schedule.every_minutes)
+            return "interval" if due is None or datetime.now(UTC) >= due else None
+        if schedule.mode == "off" or not schedule.is_due(datetime.now(self.settings.tz)):
             return None
         attempts = self.store.rows(
             "SELECT * FROM runs WHERE trigger = 'schedule' AND started_at >= ? ORDER BY id DESC",
@@ -357,6 +366,86 @@ class Guard:
             minutes=self.settings.retry_after_minutes
         )
         return "schedule" if retry else None
+
+    def _next_interval(self, minutes: int) -> datetime | None:
+        """Start of the last run plus the interval. None if there was no run yet."""
+        runs = self.store.rows("SELECT status, started_at FROM runs ORDER BY id DESC LIMIT 6")
+        if not runs:
+            return None
+        failures = 0
+        for run in runs:
+            if run["status"] == "completed":
+                break
+            failures += 1
+        # From the second failure in a row the wait doubles, so that an outage or an exhausted
+        # free quota does not cause a call and an alert every few minutes.
+        minutes = min(minutes * 2 ** max(failures - 1, 0), 24 * 60)
+        return datetime.fromisoformat(runs[0]["started_at"]) + timedelta(minutes=minutes)
+
+    async def _nothing_to_do(self) -> str | None:
+        """Look before the model is called: a run without new work would only cost money."""
+        try:
+            customers = await self._overdue()
+        except OdooError:
+            return None  # let the run start and fail, so that it is reported and repeated
+        if any(self._allowed_action(c)[0] != "wait" for c in customers):
+            return None
+        return f"Nothing new: all {len(customers)} overdue customers are waiting or were handled."
+
+    # --- Schedule and results, for the pages ------------------------------------------------
+
+    @property
+    def schedule(self) -> Schedule:
+        return Schedule.load(self.store, self.settings)
+
+    def set_schedule(self, schedule: Schedule, user: str) -> None:
+        schedule.save(self.store)
+        self.store.audit(user, "schedule_changed", to=schedule.describe())
+
+    def next_run(self) -> str:
+        """In words, for people."""
+        if self.paused:
+            return "none while the agent is paused"
+        local = datetime.now(self.settings.tz)
+        if self._next_trigger():
+            return "within a few seconds"
+        schedule = self.schedule
+        due = None
+        if schedule.mode == "interval":
+            due = self._next_interval(schedule.every_minutes)
+        elif schedule.mode == "daily":
+            due = schedule.next_daily(local)
+        return f"{due.astimezone(self.settings.tz):%a %d %b, %H:%M}" if due else "only by hand"
+
+    async def run_items(self, run_id: int) -> list[Row]:
+        """What a run decided, with the real names that only people may see."""
+        items = self.store.rows("SELECT * FROM items WHERE run_id = ? ORDER BY id", run_id)
+        partners = await self._partners([i["partner_id"] for i in items])
+        return [i | {"name": partners[i["partner_id"]]["name"]} for i in items]
+
+    def run_steps(self, run_id: int) -> list[Row]:
+        """The audit rows between the start and the end of a run."""
+        edges = self.store.one(
+            "SELECT min(id) AS first, max(id) AS last, count(*) AS n FROM audit "
+            "WHERE actor = 'guard' AND json_extract(detail, '$.run') = ?",
+            run_id,
+        )
+        if not edges or not edges["n"]:
+            return []
+        # Only one mark means that the run is still going.
+        last = edges["last"] if edges["n"] > 1 else edges["last"] + 1000
+        return self.store.rows(
+            "SELECT * FROM audit WHERE id BETWEEN ? AND ? AND actor IN ('agent', 'guard') "
+            "ORDER BY id",
+            edges["first"],
+            last,
+        )
+
+    def reset_demo(self, user: str) -> None:
+        if self.settings.odoo_mode != "demo":
+            raise PolicyViolation("this exists only in the demo")
+        self.store.reset_items()
+        self.store.audit(user, "demo_reset")
 
     # --- Safety nets, called from a background task in main.py ------------------------------
 

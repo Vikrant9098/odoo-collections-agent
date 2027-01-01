@@ -24,7 +24,7 @@ sequenceDiagram
     loop every 10 seconds
         A->>G: tick (idle)
     end
-    G-->>A: run_id (it is 08:30)
+    G-->>A: run_id (it is time, and there is new work)
     A->>M: tools + "work through today's invoices"
     M-->>A: list_overdue
     A->>G: list_overdue (MCP)
@@ -64,8 +64,10 @@ email. Repeating could send it twice, so the system stops and asks a person.
 
 | Failure | Reaction |
 |---|---|
-| Agent process dies | Docker restarts it. Its first idle tick shows the guard that the run was interrupted: alert, then a new attempt after 10 minutes, at most 3 per day |
-| Agent host is off at 08:30 | The run starts as soon as the agent is back on the same day |
+| Agent process dies | Docker restarts it. Its first idle tick shows the guard that the run was interrupted: alert, then a new attempt after 10 minutes, at most 3 per day (with an interval: at the next interval) |
+| Host is off at the planned time | Daily: the run starts when it is back on the same day. Interval: it starts at once |
+| Model stops before every customer has a decision | It is told once which ones are missing. If some are still ignored, the run counts as failed and the next one repeats them |
+| Interval runs keep failing | From the second failure in a row the interval doubles, up to a day |
 | Agent is silent for 5 minutes | Alert, and another one when it returns |
 | Guard restarts | The agent keeps asking. Items in `sending` become `unknown`, with an alert |
 | Model API overloaded | The SDK retries four times, then the run fails and is repeated later |

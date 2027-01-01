@@ -1,6 +1,6 @@
 # Odoo Collections Agent
 
-An AI agent that looks after overdue invoices in Odoo, on its own, every working day. It reads
+An AI agent that looks after overdue invoices in Odoo, on its own, once a day or every few minutes. It reads
 the invoices, understands the notes, drafts a reminder in the customer's language, or hands the case to a
 person. **Nothing is sent until a person approves it.**
 
@@ -44,6 +44,10 @@ By default a **scripted stand-in** replaces the model. It shows the complete pro
 is not AI. Put a **Claude** or a free **OpenRouter** key into `.env` and the agent uses it: see [docs/SETUP.md](docs/SETUP.md). The same
 guide starts a **real Odoo 20** with a local mailbox.
 
+Every run has its own page with the decisions, the reasons and each step:
+
+![One run](docs/images/run.png)
+
 ## What it demonstrates
 
 | Topic | How | Where |
@@ -52,8 +56,8 @@ guide starts a **real Odoo 20** with a local mailbox.
 | Human approval | Exact text approved, atomic claim, re-check before sending | [`guard/service.py`](guard/service.py) |
 | Anonymisation | Pseudonyms and scrubbing before anything reaches the model | [`guard/privacy.py`](guard/privacy.py) |
 | Prompt injection | The model has no dangerous tool and cannot write figures or links | [`guard/letter.py`](guard/letter.py) |
-| Runs unattended | Schedule, catch-up, retries, crash recovery, alerts, backups | [`guard/service.py`](guard/service.py), [`agent/worker.py`](agent/worker.py) |
-| Cost control | Limits per run and per month, prompt caching, cheap model for wording | [`agent/loop.py`](agent/loop.py), [`agent/writer.py`](agent/writer.py) |
+| Runs unattended | Schedule set on a page, catch-up, retries, crash recovery, alerts, backups | [`guard/service.py`](guard/service.py), [`agent/worker.py`](agent/worker.py) |
+| Cost control | No model call without new work, limits per run and per month, prompt caching, cheap model for wording | [`agent/loop.py`](agent/loop.py), [`agent/writer.py`](agent/writer.py) |
 | Audit | Append-only log, chained with hashes | [`guard/store.py`](guard/store.py) |
 | MCP | The tools work with any MCP client, also Claude Code | [`guard/tools.py`](guard/tools.py) |
 
@@ -75,6 +79,7 @@ one approver account, and letters exist in French and English only. More in
 
 ```
 agent/            Talks to the model. Has no Odoo key.
+  trace.py          one record per request to the model service
   worker.py         always-on process: asks for work, reports the result
   loop.py           the tool loop, its limits and the system prompt
   llm.py            Claude, OpenRouter, and the scripted stand-in
@@ -82,6 +87,7 @@ agent/            Talks to the model. Has no Odoo key.
   guard_client.py   MCP and HTTP connection to the guard
 guard/            Holds the Odoo keys and enforces the rules.
   service.py        proposals, approvals, schedule, watchdog
+  schedule.py       when the agent runs, changed on the Schedule page
   policy.py         allowlist from policy.yaml
   tools.py          the four MCP tools
   privacy.py        pseudonyms and scrubbing

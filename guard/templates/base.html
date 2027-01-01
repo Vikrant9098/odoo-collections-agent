@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %} - Collections agent</title>
   <link rel="stylesheet" href="/static/style.css">
+  {% block head %}{% endblock %}
 </head>
 <body>
 {% if user %}
@@ -12,7 +13,8 @@
   <strong>Collections agent</strong>
   <nav>
     <a href="/" {% if page == "inbox" %}aria-current="page"{% endif %}>Approvals</a>
-    <a href="/activity" {% if page == "activity" %}aria-current="page"{% endif %}>Activity</a>
+    <a href="/activity" {% if page in ("activity", "run") %}aria-current="page"{% endif %}>Activity</a>
+    <a href="/schedule" {% if page == "schedule" %}aria-current="page"{% endif %}>Schedule</a>
     <a href="/rules" {% if page == "rules" %}aria-current="page"{% endif %}>Rules</a>
   </nav>
   <form method="post" action="/agent-control/{{ 'resume' if paused else 'pause' }}">

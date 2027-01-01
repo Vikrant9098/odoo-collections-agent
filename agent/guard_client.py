@@ -37,7 +37,8 @@ class GuardClient:
     def __init__(self, url: str, token: str) -> None:
         self._url = url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {token}"}
-        self._http = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=15)
+        # A tick may take a while: the guard looks into Odoo before it starts a run.
+        self._http = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=150)
 
     async def tick(self, busy: bool) -> dict[str, Any]:
         response = await self._http.post("/agent/tick", json={"busy": busy})
@@ -46,6 +47,10 @@ class GuardClient:
 
     async def report(self, run_id: int, **result: Any) -> None:
         (await self._http.post(f"/agent/runs/{run_id}", json=result)).raise_for_status()
+
+    async def report_call(self, run_id: int, **call: Any) -> None:
+        response = await self._http.post(f"/agent/runs/{run_id}/calls", json=call, timeout=10)
+        response.raise_for_status()
 
     @asynccontextmanager
     async def tools(self) -> AsyncIterator[McpTools]:

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from agent.llm import LLM, ToolCall
+from agent.trace import one_line
 from agent.writer import Writer
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,10 @@ class Tools(Protocol):
         ...
 
 
+class Unfinished(Exception):
+    """The model stopped although customers were left."""
+
+
 class LimitReached(Exception):
     """A safety limit stopped the run."""
 
@@ -66,6 +71,10 @@ class AgentRun:
         self._llm, self._tools, self._writer = llm, tools, writer
         self._max_steps, self._max_cost = max_steps, max_cost_usd
         self._languages: dict[str, str] = {}
+        # Whether the work is done is counted here. The model's word for it is not enough.
+        self._open: set[str] | None = None  # customers to decide on; None: list not read yet
+        self._tried: set[str] = set()  # an action was attempted, even if the guard refused it
+        self._reminded = False
         self.stats = Stats()  # stays readable when the run fails
         self.messages: list[dict[str, Any]] = [
             {"role": "user", "content": "Please work through today's overdue invoices."}
@@ -95,12 +104,18 @@ class AgentRun:
             self.messages.append({"role": "assistant", "content": turn.content})
             if not turn.tool_calls:
                 self.stats.summary = turn.text[:4000]
+                if not self._reminded and (self._open is None or self._open):
+                    self._reminded = True
+                    self.messages.append({"role": "user", "content": self._what_is_left()})
+                    continue
+                self._check_complete()
                 return
             # One after the other: two proposals must not race for the same limit.
             results = [await self._use_tool(call) for call in turn.tool_calls]
             self.messages.append({"role": "user", "content": results})
 
     async def _use_tool(self, call: ToolCall) -> dict[str, Any]:
+        started = time.perf_counter()
         if call.name == "remind_customer":
             text, is_error = await self._remind(call.arguments)
         elif call.name == "propose_reminder":
@@ -108,7 +123,19 @@ class AgentRun:
         else:
             text, is_error = await self._tools.call(call.name, call.arguments)
         if call.name == "list_overdue" and not is_error:
-            self._remember_languages(text)
+            self._remember_customers(text)
+        elif call.name in {"remind_customer", "escalate"}:
+            customer = str(call.arguments.get("customer"))
+            self._tried.add(customer)
+            if self._open and not is_error:
+                self._open.discard(customer)
+        logger.info(
+            "tool %s: %s in %.1f s",
+            call.name,
+            # The reason comes from the guard and names customers only by reference.
+            f"refused ({one_line(text)})" if is_error else "ok",
+            time.perf_counter() - started,
+        )
         return {
             "type": "tool_result",
             "tool_use_id": call.id,
@@ -138,13 +165,27 @@ class AgentRun:
             )
         return text, is_error
 
-    def _remember_languages(self, text: str) -> None:
+    def _what_is_left(self) -> str:
+        if self._open is None:
+            return "You have not read the customers yet. Call list_overdue again."
+        left = ", ".join(sorted(self._open))
+        return f"There is no decision yet for: {left}. Please work through them, then finish."
+
+    def _check_complete(self) -> None:
+        if self._open is None:
+            raise Unfinished("the customer list could not be read, nothing was decided")
+        # A refused action, for example at the daily limit, is a result. Silence is not.
+        if ignored := self._open - self._tried:
+            raise Unfinished(f"no decision for {len(ignored)} customers, the next run repeats them")
+
+    def _remember_customers(self, text: str) -> None:
         try:
             listed = json.loads(text)
         except ValueError:
             return
         customers = listed["result"] if isinstance(listed, dict) else listed
         self._languages = {c["customer"]: c["language"] for c in customers}
+        self._open = {c["customer"] for c in customers if c["allowed_action"] != "wait"}
 
 
 def _for_model(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:

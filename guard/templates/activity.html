@@ -1,30 +1,33 @@
 {% extends "base.html" %}
 {% block title %}Activity{% endblock %}
+{% block head %}{% if live %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block main %}
 <h1>Activity</h1>
 <dl class="facts">
-  <div class="card"><dt>Schedule</dt><dd>{{ schedule }}</dd></div>
-  <div class="card"><dt>Last sign of life (UTC)</dt><dd>{{ heartbeat[:19]|replace("T", " ") if heartbeat else "never" }}</dd></div>
+  <div class="card"><dt>Schedule (<a href="/schedule">change</a>)</dt><dd>{{ schedule }}</dd></div>
+  <div class="card"><dt>Next run</dt><dd>{{ next_run }}</dd></div>
+  <div class="card"><dt>Last sign of life</dt><dd>{{ heartbeat|local(tz, seconds=true) if heartbeat else "never" }}</dd></div>
   <div class="card"><dt>Model cost this month</dt><dd>${{ "%.2f"|format(month_cost) }} of ${{ "%.2f"|format(budget) }}</dd></div>
   <div class="card"><dt>Audit log</dt><dd>{{ "Changed at row %d"|format(broken) if broken else "Intact" }}</dd></div>
 </dl>
+<p class="muted">Times are in {{ timezone }}.</p>
 
 <h2>Runs</h2>
 <div class="card scroll"><table>
-  <tr><th>Run</th><th>Started (UTC)</th><th>Status</th><th>Steps</th><th>Tokens in / out</th><th>Cost</th><th>Summary</th></tr>
+  <tr><th>Run</th><th>Started</th><th>Status</th><th>Result</th><th>Cost</th><th>Summary</th></tr>
   {% for run in runs %}
-  <tr><td>{{ run.id }}</td><td>{{ run.started_at[:16]|replace("T", " ") }}</td>
+  <tr><td><a href="/runs/{{ run.id }}">Run {{ run.id }}</a></td><td>{{ run.started_at|local(tz) }}</td>
     <td><span class="tag {{ 'warn' if run.status in ('failed', 'interrupted') }}">{{ run.status }}</span></td>
-    <td>{{ run.steps }}</td><td>{{ run.input_tokens }} / {{ run.output_tokens }}</td>
+    <td>{% if run.reminders or run.escalations %}{{ run.reminders }} reminders, {{ run.escalations }} for a person{% else %}nothing new{% endif %}</td>
     <td>${{ "%.4f"|format(run.cost_usd) }}</td><td>{{ run.error or run.summary or "" }}</td></tr>
-  {% else %}<tr><td colspan="7" class="muted">No runs yet.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="6" class="muted">No runs yet.</td></tr>{% endfor %}
 </table></div>
 
 <h2>Audit log</h2>
 <div class="card scroll"><table>
-  <tr><th>#</th><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th></tr>
+  <tr><th>#</th><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr>
   {% for row in audit %}
-  <tr><td>{{ row.id }}</td><td>{{ row.at[:19]|replace("T", " ") }}</td><td>{{ row.actor }}</td><td>{{ row.action }}</td>
+  <tr><td>{{ row.id }}</td><td>{{ row.at|local(tz, seconds=true) }}</td><td>{{ row.actor }}</td><td>{{ row.action }}</td>
     <td>{% for key, value in (row.detail|fromjson).items() %}{{ key }}: {{ value }}{{ ", " if not loop.last }}{% endfor %}</td></tr>
   {% endfor %}
 </table></div>

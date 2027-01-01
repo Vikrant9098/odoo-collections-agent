@@ -33,12 +33,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_item ON items (partner_id)
     WHERE status IN ('pending', 'sending');
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
-    trigger TEXT NOT NULL,                  -- schedule | manual
+    trigger TEXT NOT NULL,                  -- schedule | interval | manual
     status TEXT NOT NULL,                   -- running | completed | failed | interrupted
     started_at TEXT NOT NULL, finished_at TEXT,
     model TEXT, steps INTEGER DEFAULT 0,
     input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0,
     cost_usd REAL DEFAULT 0, summary TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS model_calls (    -- one row per request, never its content
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL, at TEXT NOT NULL,
+    url TEXT NOT NULL, model TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL,
+    seconds REAL NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+    detail TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY,
@@ -95,6 +102,10 @@ class Store:
         if expect is not None:
             sql, args = sql + " AND status = ?", [*args, expect]
         return self._db.execute(sql, args).rowcount == 1
+
+    def reset_items(self) -> None:
+        """Demo only: nobody waits any more, so the next run starts from the beginning."""
+        self._db.execute("UPDATE items SET status = 'reset' WHERE status != 'sending'")
 
     # --- State values -------------------------------------------------------------------
 

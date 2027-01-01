@@ -10,13 +10,15 @@ import asyncio
 import logging
 import signal
 from dataclasses import asdict
+from functools import partial
 
 import httpx
 
 from agent.config import Settings
 from agent.guard_client import GuardClient
 from agent.llm import LLM, ModelError, create_llm
-from agent.loop import AgentRun, LimitReached, Stats, run_with_deadline
+from agent.loop import AgentRun, LimitReached, Stats, Unfinished, run_with_deadline
+from agent.trace import ModelCall, Traced
 from agent.writer import Writer
 
 logger = logging.getLogger("agent")
@@ -41,6 +43,8 @@ class Worker:
     async def run_once(self, run_id: int) -> None:
         """Run, watch for a stop signal at the same time, and always report the result."""
         logger.info("run %d started with %s", run_id, self._llm.name)
+        if isinstance(self._llm, Traced):
+            self._llm.on_call = partial(self._report_call, run_id)
         stats = Stats()
         error = ""
         work = asyncio.create_task(self._work(stats))
@@ -51,7 +55,7 @@ class Worker:
             if not work.cancelled() or _shutting_down():
                 raise  # the process itself is shutting down
             error = "paused by a person"
-        except (ModelError, LimitReached) as exc:
+        except (ModelError, LimitReached, Unfinished) as exc:
             error = str(exc)
         except Exception as exc:
             logger.exception("run %d failed", run_id)
@@ -74,7 +78,7 @@ class Worker:
             run.stats = stats
             try:
                 await run_with_deadline(run, self._settings.max_run_minutes)
-            except (ModelError, LimitReached) as exc:
+            except (ModelError, LimitReached, Unfinished) as exc:
                 # Leave the connection normally; raising here would wrap the error in a group.
                 failure = exc
             else:
@@ -90,6 +94,13 @@ class Worker:
                     return
             except httpx.HTTPError:
                 continue
+
+    async def _report_call(self, run_id: int, call: ModelCall) -> None:
+        """For the run page, while the run is going on. A lost record must not stop the run."""
+        try:
+            await self._guard.report_call(run_id, **asdict(call))
+        except httpx.HTTPError as exc:
+            logger.warning("model call not recorded: %s", type(exc).__name__)
 
     async def _report(self, run_id: int, status: str, error: str, stats: Stats) -> None:
         for attempt in range(5):

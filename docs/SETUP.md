@@ -8,7 +8,8 @@ All commands are run in the project folder. They are the same in PowerShell and 
 docker compose up --build
 ```
 
-<http://localhost:8080>, `demo` / `demo`. On a working day after 08:30 (Asia/Kolkata) the first run starts by itself.
+<http://localhost:8080>, `demo` / `demo`. On a working day after 08:30 (Asia/Kolkata) the first run starts by itself. Choose another
+time or an interval on the *Schedule* page. *Reset demo customers* on the same page gives the next run something to do again.
 
 Stop with `Ctrl+C`. Remove the demo data as well:
 
@@ -49,8 +50,8 @@ It says for example `agent ready, using openrouter: openrouter/free`.
 `AGENT_CACHE_WRITE_PRICE` and `AGENT_CACHE_READ_PRICE` (USD per million tokens). The budget depends on them.
 
 **OpenRouter** (free models, <https://openrouter.ai/keys>). `openrouter/free` picks a free model for every step. For steadier results set
-`AGENT_OPENROUTER_MODEL` to one model whose page lists *tools* as supported, for example `z-ai/glm-5.3:free` (December 2026). Without credit, 50 requests a day are free. One run
-needs about 16, and failed requests count too. Free providers may store or train on what they receive: use them **only with the demo data**.
+`AGENT_OPENROUTER_MODEL` to one model whose page lists *tools* as supported, for example `nvidia/nemotron-3-ultra-550b-a55b:free` (December 2026). Without credit, 50 requests a day are free. One run
+needs about 16 when all demo customers are open, and none when there is nothing new. Failed requests count too. Free providers may store or train on what they receive: use them **only with the demo data**.
 
 `AGENT_OPENROUTER_URL` can point to any other service with an OpenAI-compatible API and tool calls. Services that do not report a cost
 count as free, so the budget cannot protect you there.

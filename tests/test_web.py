@@ -21,7 +21,7 @@ def sign_in(client):
     return re.search(r'name="csrf" value="([^"]+)"', client.get("/").text)[1]
 
 
-@pytest.mark.parametrize("path", ["/", "/activity", "/rules"])
+@pytest.mark.parametrize("path", ["/", "/activity", "/rules", "/schedule", "/runs/1"])
 def test_pages_need_a_login(client, path):
     assert client.get(path).headers["location"] == "/login"
 
@@ -56,3 +56,20 @@ def test_pause_and_rules_page(client):
     client.post("/agent-control/pause", data={"csrf": csrf})
     assert "The agent is paused" in client.get("/").text
     assert "message_post" in client.get("/rules").text
+
+
+def test_schedule_is_changed_on_the_page(client):
+    csrf = sign_in(client)
+    form = {"csrf": csrf, "mode": "interval", "every_minutes": "20", "run_at": "08:30"}
+    client.post("/schedule", data=form)
+    assert "every 20 minutes" in client.get("/activity").text
+    client.post("/schedule", data=form | {"every_minutes": "1"})
+    assert "Not saved" in client.get("/schedule").text
+    assert "every 20 minutes" in client.get("/activity").text
+    assert client.post("/schedule", data=form | {"csrf": "x"}).status_code == 403
+    assert client.post("/demo-reset", data={"csrf": "x"}).status_code == 403
+
+
+def test_unknown_run(client):
+    sign_in(client)
+    assert client.get("/runs/99").status_code == 404

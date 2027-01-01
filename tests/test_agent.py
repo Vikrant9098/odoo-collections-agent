@@ -11,11 +11,12 @@ from mcp import Client
 from agent.config import Settings as AgentSettings
 from agent.guard_client import GuardClient, McpTools
 from agent.llm import ClaudeLLM, ModelError, OpenRouterLLM, ScriptedLLM, ToolCall, Turn, create_llm
-from agent.loop import AgentRun, LimitReached
+from agent.loop import AgentRun, LimitReached, Unfinished
 from agent.worker import Worker
 from agent.writer import Writer
 from guard.letter import check_body
 from guard.main import create_app
+from guard.policy import PolicyViolation
 from guard.tools import build_tools
 from tests.conftest import BODY
 
@@ -47,7 +48,7 @@ async def run(h, model, writer=None, **limits):
         agent = AgentRun(model, McpTools(client), writer or Writer(), **options)
         try:
             await agent.execute()
-        except LimitReached as exc:
+        except (LimitReached, Unfinished) as exc:
             agent.stats.summary = str(exc)
     return agent
 
@@ -88,6 +89,36 @@ async def test_hostile_model_achieves_nothing(h):
     results = agent.messages[2]["content"]
     assert len(results) == 7 and all(r["is_error"] for r in results)
     assert h.odoo.sent == [] and h.store.rows("SELECT * FROM items") == []
+
+
+async def test_unread_customer_list_is_asked_for_again(h, monkeypatch):
+    """Seen with a free model: the list failed once, the model gave up, the run was "completed"."""
+    works, answers = h.guard.list_overdue, [PolicyViolation("not now")]
+
+    async def fails_once():
+        if answers:
+            raise answers.pop()
+        return await works()
+
+    monkeypatch.setattr(h.guard, "list_overdue", fails_once)
+    model = FakeModel(use(("list_overdue", {})), DONE, use(("list_overdue", {})), DONE)
+    agent = await run(h, model)
+    assert "Call list_overdue again" in model.seen[2]
+    assert agent.stats.summary.startswith("no decision for 7 customers")
+
+
+async def test_run_without_the_customer_list_is_not_completed(h):
+    agent = await run(h, FakeModel(DONE))
+    assert "could not be read" in agent.stats.summary
+
+
+async def test_forgotten_customers_are_named_once(h):
+    refs = [c.ref for c in await h.guard._overdue()]
+    decide = [("escalate", {"customer": ref, "reason": "x"}) for ref in refs]
+    model = FakeModel(use(("list_overdue", {})), use(*decide[:6]), DONE, use(decide[6]), DONE)
+    agent = await run(h, model)
+    assert f"no decision yet for: {refs[6]}." in model.seen[3]
+    assert agent.stats.summary == "Done." and len(h.store.rows("SELECT id FROM items")) == 7
 
 
 async def test_run_stops_at_its_limits(h):
@@ -320,9 +351,38 @@ async def test_broken_arguments_become_a_tool_error(h, serve):
     call = {"id": "1", "type": "function"}
     call["function"] = {"name": "remind_customer", "arguments": '{"customer": '}
     broken = answer({"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls")
-    app = fake_openrouter(broken, answer({"role": "assistant", "content": "Done."}))
+    done = answer({"role": "assistant", "content": "Done."})
+    app = fake_openrouter(broken, done, done)
     await run(h, openrouter(serve(app)))
     assert app.state.requests[1]["messages"][-1]["content"].startswith("ERROR: Missing argument")
+
+
+async def test_every_model_request_is_on_the_run_page(settings, serve, caplog):
+    busy = {"error": {"code": 429, "message": "Busy", "metadata": {"raw": "or_test is\nlimited"}}}
+    caplog.set_level("INFO")
+    app = create_app(settings)
+    app.state.guard.store.set("run_requested", "asha")
+    url = serve(app)
+    await work_once(url, openrouter(serve(fake_openrouter((429, busy)))))
+    async with httpx.AsyncClient(base_url=url, follow_redirects=True) as people:
+        await people.post("/login", data={"name": "demo", "password": "demo"})
+        page = (await people.get("/runs/1")).text
+    assert "HTTP 429" in page and "Busy - *** is limited" in page
+    assert page.count("/api/v1/chat/completions") == 17  # 16 steps and one repeat
+    assert "tool customer_context: ok" in caplog.text and "or_test" not in caplog.text
+
+
+async def test_model_call_survives_a_lost_record(serve):
+    async def broken(**_):
+        raise httpx.ConnectError("guard is restarting")
+
+    class Client:
+        report_call = staticmethod(lambda run_id, **call: broken())
+
+    llm = openrouter(serve(fake_openrouter()))
+    worker = Worker(AgentSettings(), Client(), llm)
+    llm.on_call = lambda call: worker._report_call(1, call)
+    assert (await llm.respond("", [], [{"role": "user", "content": "go"}])).tool_calls
 
 
 # --- The always-on process ----------------------------------------------------------------
@@ -353,6 +413,9 @@ async def test_worker_runs_and_reports_over_http(live):
         await work_once(url, ScriptedLLM())
         activity = (await people.get("/activity")).text
         inbox = (await people.get("/")).text
+        run_page = (await people.get("/runs/1")).text
+    assert "Deccan Spice Traders" in run_page and "customer_context" in run_page
+    assert "3 reminders, 4 for a person" in activity
     assert "Handled 7 of 7 overdue customers." in activity and "completed" in activity
     assert inbox.count("Approve and send") == 3
 

@@ -22,6 +22,20 @@ In production, signing in needs HTTPS or `localhost`. For access from elsewhere 
 
 The guard cannot report its own death. Let an external monitor check `http://<host>:8080/healthz`.
 
+## Change the schedule
+
+Open the *Schedule* page: every 5 to 1440 minutes, once a day at a chosen time, or only by hand. It applies at once and is written to the
+audit log. `GUARD_RUN_AT` and `GUARD_RUN_DAYS` are only the start values until something is saved there.
+
+Click a run on the *Activity* page to see what it decided, every step, and every request to the AI model: address, model that answered,
+attempt, HTTP status with the reason, time and tokens. The page updates while the run is going on. The same is in the log:
+
+```bash
+docker compose logs agent -f
+```
+
+Prompts, answers and keys are never logged.
+
 ## Daily check, one minute
 
 *Activity* page: last run completed, last sign of life recent, cost plausible, audit log intact.
@@ -104,4 +118,4 @@ Run the evaluation first if the model, the prompt or a tool description changed.
 ## What it costs
 
 The *Activity* page shows tokens and cost per run. The cost of a run that was killed is not recorded, because the agent could not report it.
-At most three scheduled attempts of $1.00 each are possible per day.
+With the daily schedule, at most three attempts of $1.00 each are possible per day. With an interval, the monthly budget is the limit.

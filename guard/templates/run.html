@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Run {{ run.id }}{% endblock %}
+{% block head %}{% if run.status == "running" %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block main %}
+<p><a href="/activity">All runs</a></p>
+<div class="title"><h1>Run {{ run.id }}</h1>
+  <span class="tag {{ 'warn' if run.status in ('failed', 'interrupted') }}">{{ run.status }}</span></div>
+{% if run.error %}<p class="error">{{ run.error }}</p>{% endif %}
+{% if run.summary %}<p class="card">{{ run.summary }}</p>{% endif %}
+<dl class="facts">
+  <div class="card"><dt>Started</dt><dd>{{ run.started_at|local(tz) }}</dd></div>
+  <div class="card"><dt>Took</dt><dd>{{ seconds if seconds is not none else "still running" }}{{ " seconds" if seconds is not none }}</dd></div>
+  <div class="card"><dt>Started by</dt><dd>{{ {"manual": "a person", "schedule": "daily schedule", "interval": "timer"}[run.trigger] }}</dd></div>
+  <div class="card"><dt>Model</dt><dd>{{ run.model or ("not called" if run.status == "completed" else "not reported") }}</dd></div>
+  <div class="card"><dt>Steps and tokens</dt><dd>{{ run.steps }} steps, {{ run.input_tokens }} in, {{ run.output_tokens }} out</dd></div>
+  <div class="card"><dt>Cost</dt><dd>${{ "%.4f"|format(run.cost_usd) }}</dd></div>
+</dl>
+
+<h2>What the agent decided</h2>
+<div class="card scroll"><table>
+  <tr><th>Customer</th><th>The AI saw only</th><th>Decision</th><th>Why</th><th>Now</th></tr>
+  {% for item in items %}
+  <tr><td>{{ item.name }}</td><td>{{ item.customer }}</td>
+    <td>{{ "Give to a person" if item.kind == "escalation" else item.tone|capitalize ~ " reminder" }}</td>
+    <td>{{ item.reason }}</td><td>{{ item.status }}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No new decisions in this run.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Requests to the AI model</h2>
+<div class="card scroll"><table>
+  <tr><th>Time</th><th>Sent to</th><th>Model</th><th>Try</th><th>Answer</th><th>Took</th><th>Tokens in / out</th></tr>
+  {% for call in calls %}
+  <tr><td>{{ call.at|local(tz, seconds=true) }}</td><td>{{ call.url }}</td><td>{{ call.model }}</td><td>{{ call.attempt }}</td>
+    <td><span class="tag {{ 'warn' if call.status != 'HTTP 200' }}">{{ call.status }}</span> {{ call.detail }}</td>
+    <td>{{ "%.1f"|format(call.seconds) }} s</td><td>{{ call.input_tokens }} / {{ call.output_tokens }}</td></tr>
+  {% else %}<tr><td colspan="7" class="muted">None recorded.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Step by step</h2>
+<div class="card scroll"><table>
+  <tr><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr>
+  {% for row in steps %}
+  <tr><td>{{ row.at|local(tz, seconds=true) }}</td><td>{{ row.actor }}</td><td>{{ row.action }}</td>
+    <td>{% for key, value in (row.detail|fromjson).items() %}{{ key }}: {{ value }}{{ ", " if not loop.last }}{% endfor %}</td></tr>
+  {% endfor %}
+</table></div>
+{% endblock %}

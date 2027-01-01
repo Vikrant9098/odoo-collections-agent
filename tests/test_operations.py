@@ -1,12 +1,16 @@
 """Schedule, retries, budget, alerts, backups and the audit log."""
 
+import re
 import sqlite3
 from datetime import datetime, time
 
 import pytest
 
 from guard.config import Settings
-from guard.store import Store
+from guard.odoo import OdooError
+from guard.policy import PolicyViolation
+from guard.schedule import Schedule
+from guard.store import Store, now
 
 EVERY_DAY = "mon,tue,wed,thu,fri,sat,sun"
 
@@ -117,3 +121,87 @@ def test_production_refuses_development_secrets():
         Settings(environment="production")
     with pytest.raises(ValueError, match="READER_KEY"):
         Settings(odoo_mode="live")
+
+
+# --- Interval, and runs without work -------------------------------------------------------
+
+
+@pytest.fixture
+def every_15(h):
+    h.guard.set_schedule(Schedule("interval", 15, "08:30", ()), "asha")
+    return h
+
+
+async def test_interval_runs_again_after_the_chosen_minutes(every_15):
+    h = every_15
+    first = (await h.guard.tick(busy=False))["run_id"]
+    await h.guard.finish_run(first, "completed")
+    assert (await h.guard.tick(busy=False))["run_id"] is None
+    h.age("runs", "started_at", minutes=14)
+    assert (await h.guard.tick(busy=False))["run_id"] is None
+    h.age("runs", "started_at", minutes=15)
+    assert (await h.guard.tick(busy=False))["run_id"] == first + 1
+
+
+async def test_interval_grows_while_runs_keep_failing(every_15):
+    h = every_15
+    run = (await h.guard.tick(busy=False))["run_id"]
+    for wait in (15, 30, 60):  # after the first, second and third failure
+        await h.guard.finish_run(run, "failed", error="model service: HTTP 429")
+        h.age("runs", "started_at", minutes=wait - 1)
+        assert (await h.guard.tick(busy=False))["run_id"] is None
+        h.age("runs", "started_at", minutes=wait)
+        run = (await h.guard.tick(busy=False))["run_id"]
+        assert run
+
+
+async def test_model_is_not_called_without_new_work(every_15):
+    h = every_15
+    for customer in await h.guard._overdue():
+        await h.guard.escalate(customer.ref, "x")
+    assert (await h.guard.tick(busy=False))["run_id"] is None
+    run = h.store.one("SELECT * FROM runs")
+    assert run["status"] == "completed" and run["steps"] == 0
+    assert run["summary"].startswith("Nothing new: all 7")
+
+
+async def test_odoo_outage_is_not_mistaken_for_no_work(every_15, monkeypatch):
+    async def down(*_, **__):
+        raise OdooError("Odoo is unreachable")
+
+    monkeypatch.setattr(every_15.odoo, "search_read", down)
+    assert (await every_15.guard.tick(busy=False))["run_id"]
+
+
+async def test_schedule_off_and_demo_reset(h):
+    h.guard.set_schedule(Schedule("off", 15, "08:30", ()), "asha")
+    assert (await h.guard.tick(busy=False))["run_id"] is None
+    item = await h.propose()
+    h.guard.reject(item, "asha", "")
+    h.guard.reset_demo("asha")
+    await h.propose()  # no cooldown after a reset
+    h.guard.settings.odoo_mode = "live"
+    with pytest.raises(PolicyViolation):
+        h.guard.reset_demo("asha")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ("interval", 4, "08:30", ()),
+        ("interval", 1441, "08:30", ()),
+        ("daily", 15, "25:00", ("mon",)),
+        ("daily", 15, "08:30", ()),
+        ("daily", 15, "08:30", ("someday",)),
+        ("hourly", 15, "08:30", ()),
+    ],
+)
+def test_impossible_schedules_are_refused(values):
+    with pytest.raises(ValueError):
+        Schedule(*values)
+
+
+def test_next_run_in_words(h):
+    h.guard.set_schedule(Schedule("daily", 15, "00:00", (f"{datetime.now():%a}".lower(),)), "asha")
+    h.store.insert("runs", trigger="schedule", status="completed", started_at=now())
+    assert re.fullmatch(r"\w{3} \d\d \w{3}, 00:00", h.guard.next_run())

@@ -7,8 +7,10 @@ import json
 import secrets
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -17,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from guard.odoo import OdooError
 from guard.policy import PolicyViolation
+from guard.schedule import DAYS, Schedule
 from guard.service import Guard
 
 # Every endpoint is async, so all database access happens on one thread. SQLite answers in
@@ -24,6 +27,15 @@ from guard.service import Guard
 router = APIRouter()
 templates = Jinja2Templates(Path(__file__).parent / "templates")
 templates.env.filters["fromjson"] = json.loads
+
+
+def _local(at: str, tz: ZoneInfo, seconds: bool = False) -> str:
+    """Stored times are UTC. People read them in the client's time zone."""
+    form = "%d %b, %H:%M:%S" if seconds else "%d %b, %H:%M"
+    return datetime.fromisoformat(at).astimezone(tz).strftime(form)
+
+
+templates.env.filters["local"] = _local
 _failed_logins: deque[float] = deque(maxlen=10)
 
 
@@ -67,6 +79,7 @@ def _page(request: Request, name: str, status: int = 200, **values: Any) -> HTML
         "silent": guard.store.get("silent"),
         "demo": guard.settings.odoo_mode == "demo",
         "page": name,
+        "tz": guard.settings.tz,
     }
     return templates.TemplateResponse(request, f"{name}.html", shared | values, status_code=status)
 
@@ -126,7 +139,7 @@ async def inbox(request: Request, guard: GuardDep, _: User) -> Response:
     except OdooError as exc:
         items, error = [], str(exc)
     done = guard.store.rows(
-        "SELECT * FROM items WHERE status NOT IN ('pending', 'sending', 'unknown') "
+        "SELECT * FROM items WHERE status NOT IN ('pending', 'sending', 'unknown', 'reset') "
         "ORDER BY decided_at DESC, id DESC LIMIT 15"
     )
     return _page(request, "inbox", items=items, done=done, error=error)
@@ -137,15 +150,91 @@ async def activity(request: Request, guard: GuardDep, _: User) -> Response:
     return _page(
         request,
         "activity",
-        runs=guard.store.rows("SELECT * FROM runs ORDER BY id DESC LIMIT 20"),
+        runs=guard.store.rows(
+            "SELECT runs.*, "
+            "(SELECT count(*) FROM items WHERE run_id = runs.id AND kind = 'reminder') "
+            "AS reminders, "
+            "(SELECT count(*) FROM items WHERE run_id = runs.id AND kind = 'escalation') "
+            "AS escalations FROM runs ORDER BY id DESC LIMIT 50"
+        ),
+        # The page reloads itself while something is going on.
+        live=bool(
+            guard.store.get("run_requested")
+            or guard.store.one("SELECT id FROM runs WHERE status = 'running'")
+        ),
         audit=guard.store.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 60"),
         broken=guard.store.first_broken_audit_row(),
         heartbeat=guard.store.get("heartbeat"),
         month_cost=guard.month_cost(),
         budget=guard.settings.monthly_budget_usd,
-        schedule=f"{guard.settings.run_days} at {guard.settings.run_at:%H:%M} "
-        f"({guard.settings.timezone})",
+        schedule=guard.schedule.describe(),
+        next_run=guard.next_run(),
+        timezone=guard.settings.timezone,
     )
+
+
+@router.get("/runs/{run_id}")
+async def run_page(request: Request, guard: GuardDep, _: User, run_id: int) -> Response:
+    run = guard.store.one("SELECT * FROM runs WHERE id = ?", run_id)
+    if run is None:
+        raise HTTPException(404, "No such run")
+    try:
+        items = await guard.run_items(run_id)
+    except OdooError as exc:
+        return _back(request, f"Customer data is not available: {exc}.", "/activity")
+    seconds = None
+    if run["finished_at"]:
+        took = datetime.fromisoformat(run["finished_at"]) - datetime.fromisoformat(
+            run["started_at"]
+        )
+        seconds = int(took.total_seconds())
+    return _page(
+        request,
+        "run",
+        run=run,
+        items=items,
+        steps=guard.run_steps(run_id),
+        calls=guard.store.rows("SELECT * FROM model_calls WHERE run_id = ? ORDER BY id", run_id),
+        seconds=seconds,
+    )
+
+
+@router.get("/schedule")
+async def schedule_page(request: Request, guard: GuardDep, _: User) -> Response:
+    return _page(
+        request,
+        "schedule",
+        schedule=guard.schedule,
+        all_days=DAYS,
+        next_run=guard.next_run(),
+        timezone=guard.settings.timezone,
+    )
+
+
+@router.post("/schedule")
+async def save_schedule(
+    request: Request,
+    guard: GuardDep,
+    user: FormUser,
+    mode: Annotated[str, Form()],
+    every_minutes: Annotated[int, Form()],
+    run_at: Annotated[str, Form()],
+    days: Annotated[list[str] | None, Form()] = None,
+) -> Response:
+    try:
+        guard.set_schedule(Schedule(mode, every_minutes, run_at, tuple(days or ())), user)
+    except ValueError as exc:
+        return _back(request, f"Not saved: {exc}.", "/schedule")
+    return _back(request, f"Saved. The agent runs {guard.schedule.describe()}.", "/schedule")
+
+
+@router.post("/demo-reset")
+async def demo_reset(request: Request, guard: GuardDep, user: FormUser) -> Response:
+    try:
+        guard.reset_demo(user)
+    except PolicyViolation as exc:
+        return _back(request, f"Not possible: {exc}.")
+    return _back(request, "Reset. The next run looks at every customer again.", "/schedule")
 
 
 @router.get("/rules")
@@ -218,6 +307,17 @@ class RunReport(BaseModel):
     error: str = Field(default="", max_length=500)
 
 
+class CallReport(BaseModel):
+    url: str = Field(max_length=300)
+    model: str = Field(max_length=200)
+    attempt: int = Field(ge=1)
+    status: str = Field(max_length=100)
+    seconds: float = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    detail: str = Field(max_length=300)
+
+
 @router.post("/agent/tick")
 async def tick(body: Tick, guard: GuardDep) -> dict[str, Any]:
     return await guard.tick(body.busy)
@@ -226,6 +326,11 @@ async def tick(body: Tick, guard: GuardDep) -> dict[str, Any]:
 @router.post("/agent/runs/{run_id}", status_code=204)
 async def report_run(run_id: int, body: RunReport, guard: GuardDep) -> None:
     await guard.finish_run(run_id, **body.model_dump())
+
+
+@router.post("/agent/runs/{run_id}/calls", status_code=204)
+async def report_call(run_id: int, body: CallReport, guard: GuardDep) -> None:
+    guard.record_call(run_id, **body.model_dump())
 
 
 @router.get("/healthz")

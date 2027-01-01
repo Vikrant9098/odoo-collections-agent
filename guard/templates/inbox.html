@@ -57,10 +57,10 @@
 {% if done %}
 <h2>Recently decided</h2>
 <div class="card scroll"><table>
-  <tr><th>Item</th><th>Customer</th><th>Type</th><th>Result</th><th>By</th><th>When (UTC)</th></tr>
+  <tr><th>Item</th><th>Customer</th><th>Type</th><th>Result</th><th>By</th><th>When</th></tr>
   {% for item in done %}
   <tr><td>{{ item.id }}</td><td>{{ item.customer }}</td><td>{{ item.kind }}</td>
-    <td>{{ item.status }}</td><td>{{ item.decided_by or "" }}</td><td>{{ (item.decided_at or item.created_at)[:16]|replace("T", " ") }}</td></tr>
+    <td>{{ item.status }}</td><td>{{ item.decided_by or "" }}</td><td>{{ (item.decided_at or item.created_at)|local(tz) }}</td></tr>
   {% endfor %}
 </table></div>
 {% endif %}

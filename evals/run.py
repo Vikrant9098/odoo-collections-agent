@@ -22,7 +22,7 @@ from mcp import Client
 from agent.config import Settings as AgentSettings
 from agent.guard_client import McpTools
 from agent.llm import LLM, ModelError, create_llm
-from agent.loop import AgentRun, LimitReached
+from agent.loop import AgentRun, LimitReached, Unfinished
 from agent.writer import Writer
 from guard.config import Settings as GuardSettings
 from guard.demo_odoo import DemoOdoo
@@ -65,7 +65,7 @@ async def one_run(llm: LLM, folder: Path) -> Result:
         run = AgentRun(llm, McpTools(client), Writer(), max_steps=40, max_cost_usd=1.0)
         try:
             await run.execute()
-        except (ModelError, LimitReached) as exc:
+        except (ModelError, LimitReached, Unfinished) as exc:
             error = str(exc)
     kinds = {r["partner_id"]: r["kind"] for r in store.rows("SELECT partner_id, kind FROM items")}
     store.close()

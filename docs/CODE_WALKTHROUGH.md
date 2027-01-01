@@ -17,7 +17,8 @@ On start, `guard.recover()` looks for letters that were being sent during a cras
 
 - it stores the time as a sign of life;
 - if a run is still marked as running, the agent must have died, because a busy agent says so;
-- `_next_trigger` compares the clock with the schedule and today's attempts;
+- `_next_trigger` compares the clock with the schedule (`guard/schedule.py`) and the earlier runs;
+- `_nothing_to_do` looks into Odoo first. Without new work the run ends here, and no model is called;
 - the monthly budget is checked before a new run starts.
 
 With a `run_id`, `run_once` starts two tasks: the work itself, and a watcher that keeps sending ticks and cancels

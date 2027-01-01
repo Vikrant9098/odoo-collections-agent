@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Schedule{% endblock %}
+{% block main %}
+<h1>When the agent runs</h1>
+<form method="post" action="/schedule" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    <legend><label><input type="radio" name="mode" value="interval" {{ "checked" if schedule.mode == "interval" }}> Again and again</label></legend>
+    <label>Minutes between two runs (5 to 1440)
+      <input type="number" name="every_minutes" min="5" max="1440" value="{{ schedule.every_minutes }}" required></label>
+  </fieldset>
+  <fieldset>
+    <legend><label><input type="radio" name="mode" value="daily" {{ "checked" if schedule.mode == "daily" }}> Once a day</label></legend>
+    <label>Time ({{ timezone }}) <input type="time" name="run_at" value="{{ schedule.run_at }}" required></label>
+    {% for day in all_days %}
+    <label class="inline"><input type="checkbox" name="days" value="{{ day }}" {{ "checked" if day in schedule.days }}> {{ day|capitalize }}</label>
+    {% endfor %}
+  </fieldset>
+  <fieldset>
+    <legend><label><input type="radio" name="mode" value="off" {{ "checked" if schedule.mode == "off" }}> Only when I click <em>Run agent now</em></label></legend>
+  </fieldset>
+  <button class="primary">Save schedule</button>
+</form>
+<p class="muted">Next run: {{ next_run }}. The guard first checks whether there is anything new. If not, the AI is not called and the run costs nothing. After several failures in a row, the interval grows.</p>
+
+{% if demo %}
+<h2>Start the demo again</h2>
+<form method="post" action="/demo-reset" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p>All customers become open again, so the next run has work to do. Past runs and the audit log stay.</p>
+  <button>Reset demo customers</button>
+</form>
+{% endif %}
+{% endblock %}
